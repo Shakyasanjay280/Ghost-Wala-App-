@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Ghost Stream</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.4.0/hls.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        :root { --bg: #000; --accent: #e50914; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; background: var(--bg); color: #fff; font-family: sans-serif; overflow-x: hidden; }
+        #hero { height: 50vh; background-size: cover; background-position: center; position: relative; display: flex; align-items: flex-end; }
+        #hero::after { content:''; position: absolute; inset:0; background: linear-gradient(to top, #000, transparent); }
+        .hero-content { position: relative; z-index: 2; padding: 20px; }
+        .btn-play { background: #fff; color: #000; padding: 8px 20px; border:none; font-weight:bold; border-radius:4px; margin-top:10px; cursor: pointer; }
+        .search-box { padding: 15px 20px; position: sticky; top:0; z-index:10; background:#000; }
+        .search-box input { width: 100%; padding: 12px; border-radius: 6px; border: 1px solid #333; background: #1a1a1a; color: white; font-size: 16px; outline:none; }
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px 20px 80px; }
+        .card { cursor: pointer; position: relative; }
+        .card img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 4px; background: #222; min-height: 150px; }
+        
+        #playerUI { position: fixed; inset: 0; background: #000; z-index: 9999; display: none; }
+        .player-wrapper { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background:black; }
+        .rotated { transform: rotate(90deg); width: 100vh; height: 100vw; }
+        video { width: 100%; height: 100%; object-fit: contain; }
+        .controls { position: absolute; inset:0; background: rgba(0,0,0,0.6); display: flex; flex-direction: column; justify-content: space-between; padding: 15px; transition: 0.3s; }
+        .controls.hide { opacity: 0; pointer-events: none; }
+        .row { display: flex; justify-content: space-between; align-items: center; }
+        .center-btn { display: flex; gap: 30px; justify-content: center; align-items: center; flex-grow: 1; }
+        .icon { background: none; border: none; color: white; font-size: 1.5rem; cursor: pointer; padding: 10px; }
+        .big-icon { font-size: 3rem; }
+        .quality-btn { background: rgba(255,255,255,0.2); color:white; border:1px solid white; padding:2px 8px; border-radius:10px; font-size:10px; margin-left:5px; }
+        .quality-btn.active { background: var(--accent); border-color: var(--accent); }
+        .seek-bar { width: 100%; display: flex; align-items: center; gap: 10px; font-size: 12px; margin-top: 10px; }
+        input[type=range] { flex: 1; height: 3px; -webkit-appearance: none; background: #555; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; background: var(--accent); border-radius: 50%; }
+        .lock-overlay { position: absolute; left: 20px; top: 50%; transform: translateY(-50%); display: none; z-index: 20; }
+        .is-locked .controls { display: none !important; }
+        .is-locked .lock-overlay { display: block; }
+        .spinner { position: absolute; border: 4px solid #333; border-top: 4px solid red; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; display: none; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div id="hero">
+        <div class="hero-content">
+            <h1 id="hTitle">Ghost Stream</h1>
+            <button class="btn-play" id="hPlay">Play Movie</button>
+        </div>
+    </div>
+    <div class="search-box">
+        <input type="text" id="searchInput" placeholder="Search movies...">
+    </div>
+    <h3 style="padding:0 20px; margin-bottom:5px;">Latest Movies</h3>
+    <div class="grid" id="grid"></div>
+</div>
+
+<div id="playerUI">
+    <div class="player-wrapper" id="pWrap">
+        <video id="vid" playsinline></video>
+        <div class="spinner" id="buff"></div>
+        <div class="lock-overlay"><button class="icon" onclick="toggleLock()" style="border:1px solid #fff; border-radius:50%;"><i class="fas fa-lock"></i></button></div>
+        <div class="controls" id="ctrls">
+            <div class="row">
+                <button class="icon" onclick="closePlayer()"><i class="fas fa-arrow-left"></i></button>
+                <span id="pTitle" style="font-weight:bold;">Title</span>
+                <button class="icon" onclick="toggleRotate()"><i class="fas fa-mobile-screen"></i></button>
+            </div>
+            <div class="center-btn">
+                <button class="icon" onclick="skip(-10)"><i class="fas fa-rotate-left"></i></button>
+                <button class="icon big-icon" onclick="togglePlay()" id="playBtn"><i class="fas fa-play"></i></button>
+                <button class="icon" onclick="skip(10)"><i class="fas fa-rotate-right"></i></button>
+            </div>
+            <div style="padding-bottom:20px;">
+                <div class="row">
+                    <button class="icon" onclick="toggleLock()"><i class="fas fa-lock-open"></i></button>
+                    <div id="qBox"></div>
+                    <button class="icon" onclick="fit()"><i class="fas fa-expand"></i></button>
+                </div>
+                <div class="seek-bar">
+                    <span id="curT">00:00</span>
+                    <input type="range" id="seek" value="0" min="0" max="100">
+                    <span id="durT">00:00</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const config = {
+        apiKey: "AIzaSyBUki0YDohOODfYaZGAYcx92qZXoQBC-Ps",
+        authDomain: "movie-app-72e1a.firebaseapp.com",
+        databaseURL: "https://movie-app-72e1a-default-rtdb.firebaseio.com",
+        projectId: "movie-app-72e1a",
+        storageBucket: "movie-app-72e1a.firebasestorage.app",
+        messagingSenderId: "417640222414",
+        appId: "1:417640222414:web:75dd9515db13500c594a9f"
+    };
+    firebase.initializeApp(config);
+    const db = firebase.database();
+
+    let allData = [];
+    const grid = document.getElementById('grid');
+
+    // --- AUTO FIX LOGIC FOR DISPLAY ---
+    const getImg = (url) => {
+        if(!url) return 'https://via.placeholder.com/200x300?text=No+Img';
+        let clean = url.trim();
+        // Fix partial paths (e.g., /abc.jpg -> https://image.tmdb.org...)
+        if(clean.startsWith('/')) {
+            return 'https://image.tmdb.org/t/p/w500' + clean;
+        }
+        // Optimize high res TMDB images
+        if(clean.includes('tmdb.org') && clean.includes('/original/')) {
+            return clean.replace('/original/', '/w500/');
+        }
+        return clean;
+    };
+
+    db.ref('movies').on('value', snap => {
+        allData = [];
+        grid.innerHTML = "";
+        snap.forEach(c => {
+            let m = c.val(); m.key = c.key;
+            allData.push(m);
+        });
+        allData.reverse();
+        render(allData);
+        if(allData.length > 0) setHero(allData[0]);
+    });
+
+    function render(list) {
+        grid.innerHTML = "";
+        list.forEach(m => {
+            const div = document.createElement('div');
+            div.className = 'card';
+            // Added onError to handle completely broken links
+            div.innerHTML = `<img src="${getImg(m.poster)}" onerror="this.src='https://via.placeholder.com/200x300?text=Error'" alt="${m.title}">`;
+            div.onclick = () => play(m);
+            grid.appendChild(div);
+        });
+    }
+
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+        const txt = e.target.value.toLowerCase();
+        const fil = allData.filter(m => m.title.toLowerCase().includes(txt));
+        render(fil);
+    });
+
+    function setHero(m) {
+        document.getElementById('hero').style.backgroundImage = `url(${getImg(m.poster)})`;
+        document.getElementById('hTitle').innerText = m.title;
+        document.getElementById('hPlay').onclick = () => play(m);
+    }
+
+    // Player Logic
+    const ui = document.getElementById('playerUI');
+    const v = document.getElementById('vid');
+    const ctrls = document.getElementById('ctrls');
+    let hls; let timer; let locked = false;
+
+    function play(m) {
+        ui.style.display = 'block';
+        document.getElementById('pTitle').innerText = m.title;
+        const qBox = document.getElementById('qBox');
+        qBox.innerHTML = '';
+        const sources = [{t:'720p', u:m.link720}, {t:'1080p', u:m.link1080}, {t:'4K', u:m.link4k}];
+        let played = false;
+        sources.forEach(s => {
+            if(s.u) {
+                let b = document.createElement('button');
+                b.className = 'quality-btn';
+                b.innerText = s.t;
+                b.onclick = (e) => {
+                    document.querySelectorAll('.quality-btn').forEach(x=>x.classList.remove('active'));
+                    e.target.classList.add('active');
+                    loadVid(s.u);
+                };
+                qBox.appendChild(b);
+                if(!played) { loadVid(s.u); b.classList.add('active'); played=true; }
+            }
+        });
+        if(!played) alert("No Links!");
+        showCtrl();
+    }
+
+    function loadVid(url) {
+        let t = v.currentTime;
+        if(Hls.isSupported() && url.includes('.m3u8')) {
+            if(hls) hls.destroy();
+            hls = new Hls();
+            hls.loadSource(url);
+            hls.attachMedia(v);
+            hls.on(Hls.Events.MANIFEST_PARSED, ()=> { v.play(); v.currentTime=t; });
+        } else { v.src = url; v.currentTime = t; v.play(); }
+    }
+
+    window.togglePlay = () => v.paused ? v.play() : v.pause();
+    v.onplay = () => document.getElementById('playBtn').innerHTML = '<i class="fas fa-pause"></i>';
+    v.onpause = () => document.getElementById('playBtn').innerHTML = '<i class="fas fa-play"></i>';
+    v.onwaiting = () => document.getElementById('buff').style.display='block';
+    v.onplaying = () => document.getElementById('buff').style.display='none';
+    window.skip = (t) => { v.currentTime += t; showCtrl(); };
+    const sBar = document.getElementById('seek');
+    v.ontimeupdate = () => { if(v.duration) { sBar.value = (v.currentTime/v.duration)*100; document.getElementById('curT').innerText = fmt(v.currentTime); document.getElementById('durT').innerText = fmt(v.duration); }};
+    sBar.oninput = (e) => v.currentTime = (e.target.value/100)*v.duration;
+    window.closePlayer = () => { ui.style.display='none'; v.pause(); v.src=""; if(hls) hls.destroy(); document.getElementById('pWrap').classList.remove('rotated'); locked=false; ui.classList.remove('is-locked'); };
+    window.toggleRotate = () => document.getElementById('pWrap').classList.toggle('rotated');
+    window.fit = () => v.style.objectFit = v.style.objectFit==='cover'?'contain':'cover';
+    window.toggleLock = () => { locked = !locked; ui.classList.toggle('is-locked', locked); if(!locked) showCtrl(); };
+    document.getElementById('pWrap').addEventListener('click', () => { if(!locked) toggleCtrl(); });
+    function showCtrl() { ctrls.classList.remove('hide'); clearTimeout(timer); timer = setTimeout(() => { if(!v.paused && !locked) ctrls.classList.add('hide'); }, 4000); }
+    function toggleCtrl() { ctrls.classList.contains('hide') ? showCtrl() : ctrls.classList.add('hide'); }
+    const fmt = s => { let m=Math.floor(s/60), ss=Math.floor(s%60); return `${m}:${ss<10?'0'+ss:ss}`; };
+</script>
+</body>
+</html>
